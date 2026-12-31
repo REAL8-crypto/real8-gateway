@@ -103,10 +103,23 @@ try {
     $settings['price_buffer'] = 0;
     update_option('woocommerce_real8_payment_settings', $settings);
 
-    $euro = $create_order('EUR');
-    $check($gateway->process_payment($euro->get_id())['result'] === 'fail', 'non-USD order rejected before quoting');
+    $unsupported = $create_order('GBP');
+    $check($gateway->process_payment($unsupported->get_id())['result'] === 'fail', 'unsupported order currency rejected');
+    update_option('woocommerce_currency', 'GBP');
+    $check(!$gateway->is_available() && !$blocks->is_active(), 'unsupported store currency disables both methods');
+
     update_option('woocommerce_currency', 'EUR');
-    $check(!$gateway->is_available() && !$blocks->is_active(), 'classic and block gateway unavailable in a non-USD store');
+    $check($gateway->is_available() && $blocks->is_active(), 'EUR supported in classic and block checkout');
+    delete_transient('stellar_gw_rate_eur_usd');
+    $euro = $create_order('EUR');
+    $check($gateway->process_payment($euro->get_id())['result'] === 'fail', 'EUR checkout requires an FX rate');
+    set_transient('stellar_gw_rate_eur_usd', 1.2, 60);
+    $check($gateway->process_payment($euro->get_id())['result'] === 'success', 'EUR checkout succeeds with rate');
+    $eur_row = $wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE order_id = %d', $table, $euro->get_id()));
+    $check($eur_row && (float) $eur_row->amount_token === 12.0 && (float) $eur_row->amount_usd === 10.0
+        && (float) wc_get_order($euro->get_id())->get_meta('_stellar_quote_usd') === 12.0,
+        'EUR order total, token amount and USD equivalent are distinct');
+    delete_transient('stellar_gw_rate_eur_usd');
     update_option('woocommerce_currency', 'USD');
 
     $order = $create_order();
